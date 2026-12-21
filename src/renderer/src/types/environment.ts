@@ -10,6 +10,17 @@ export interface EnvVariable {
    * marks it shareable, since values often hold secrets (tokens, keys).
    */
   shared?: boolean;
+  /**
+   * The team this variable was shared to, pinned the first time `shared`
+   * was set and never re-derived afterward — independent of whichever team
+   * later becomes active on this device. Without this pin, syncService used
+   * to infer the target team from the device's currently-active workspace,
+   * so switching workspaces (an everyday sidebar action) silently moved a
+   * shared variable to the new team and deleted it from the old one,
+   * vanishing from every other member's list with no explicit unshare.
+   * Cleared when the variable is unshared, so a future re-share starts fresh.
+   */
+  sharedTeamId?: string;
   /** Free-text note — not sent anywhere, purely documentation for the row. */
   description?: string;
 }

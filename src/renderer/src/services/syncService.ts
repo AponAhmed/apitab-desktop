@@ -136,14 +136,37 @@ export function clearTeamCollectionsOnLogout(): void {
 const pushedVariableVersions = new Map<string, { teamId: string; updatedAt: number }>();
 
 /** Every `shared` variable across all local environments, by id. Empty keys are dropped. */
-function desiredSharedVariables(environments: Environment[]): Map<string, { key: string; value: string }> {
-  const map = new Map<string, { key: string; value: string }>();
+function desiredSharedVariables(
+  environments: Environment[],
+): Map<string, { envId: string; key: string; value: string; teamId?: string }> {
+  const map = new Map<string, { envId: string; key: string; value: string; teamId?: string }>();
   for (const env of environments) {
     for (const v of env.variables) {
-      if (v.shared && v.key.trim() !== '') map.set(v.id, { key: v.key.trim(), value: v.value });
+      if (v.shared && v.key.trim() !== '') {
+        map.set(v.id, { envId: env.id, key: v.key.trim(), value: v.value, teamId: v.sharedTeamId });
+      }
     }
   }
   return map;
+}
+
+/**
+ * Pins a variable to the team it's shared to, recorded on the variable
+ * itself (`sharedTeamId`) rather than re-derived later from whatever team
+ * happens to be active — see that field's doc comment for the bug this
+ * fixes. Guarded with `applyingRemote` like every other self-write in this
+ * module: without it, this `set()` would synchronously re-enter
+ * `onEnvironmentsChanged` (zustand calls subscribers synchronously) before
+ * `pendingVariablePushes` is marked below, firing a second concurrent push
+ * for the same id.
+ */
+function pinSharedVariableTeam(envId: string, varId: string, teamId: string): void {
+  applyingRemote = true;
+  try {
+    useEnvironmentStore.getState().updateVariable(envId, varId, { sharedTeamId: teamId });
+  } finally {
+    applyingRemote = false;
+  }
 }
 
 /**
@@ -208,39 +231,36 @@ function onEnvironmentsChanged(
   _prevState: ReturnType<typeof useEnvironmentStore.getState>,
 ) {
   if (applyingRemote) return;
-  const teamId = useTeamStore.getState().activeTeamId;
-  if (!teamId) return;
+  const activeTeamId = useTeamStore.getState().activeTeamId;
 
   const desired = desiredSharedVariables(state.environments);
 
-  for (const [id, { key, value }] of desired) {
+  for (const [id, { envId, key, value, teamId: pinnedTeamId }] of desired) {
     if (pendingVariablePushes.has(id)) continue; // already pushing this one — let it finish before re-evaluating
 
     const known = pushedVariableVersions.get(id);
     if (!known) {
+      // Never pushed in this process yet. A variable keeps the team it was
+      // first shared to forever after (pinned via `sharedTeamId`) — only an
+      // explicit unshare ever removes it from that team's pool, so this
+      // never re-targets an already-pinned variable at whatever team
+      // happens to be active right now.
+      const teamId = pinnedTeamId ?? activeTeamId;
+      if (!teamId) continue; // nothing shared yet and no team active — can't pick a target
+      if (!pinnedTeamId) pinSharedVariableTeam(envId, id, teamId);
       pendingVariablePushes.add(id);
       void pushSharedVariableUpsert(teamId, id, key, value, true);
       continue;
     }
-    if (known.teamId !== teamId) {
-      // Active team changed while still shared — move it: drop from the old
-      // team's pool, then create fresh in the new one. Awaited in sequence
-      // (not fired concurrently) so the delete has actually landed before
-      // the create runs — the server rejects re-creating this id under a
-      // different team while the old copy is still active, only allowing
-      // it once that copy is confirmed gone.
-      pendingVariablePushes.add(id);
-      pushedVariableVersions.delete(id);
-      void (async () => {
-        await pushSharedVariableDelete(known.teamId, id).catch(() => {});
-        await pushSharedVariableUpsert(teamId, id, key, value, true);
-      })();
-      continue;
-    }
-    const local = useTeamVariablesStore.getState().variablesByTeam[teamId]?.find((v) => v.id === id);
+    // Already confirmed to live under `known.teamId` — always push further
+    // edits there, regardless of which team is currently active on this
+    // device. Backfills the pin for a variable shared before this field
+    // existed.
+    if (!pinnedTeamId) pinSharedVariableTeam(envId, id, known.teamId);
+    const local = useTeamVariablesStore.getState().variablesByTeam[known.teamId]?.find((v) => v.id === id);
     if (!local || local.key !== key || local.value !== value) {
       pendingVariablePushes.add(id);
-      void pushSharedVariableUpsert(teamId, id, key, value, false);
+      void pushSharedVariableUpsert(known.teamId, id, key, value, false);
     }
   }
 
@@ -260,7 +280,11 @@ export function unshareTeamVariable(teamId: string, variableId: string): void {
   for (const env of useEnvironmentStore.getState().environments) {
     const match = env.variables.find((v) => v.id === variableId);
     if (match?.shared) {
-      useEnvironmentStore.getState().updateVariable(env.id, variableId, { shared: false });
+      // Clears the pin too, so a future re-share starts fresh from whatever
+      // team is active at that point rather than reusing this one.
+      useEnvironmentStore
+        .getState()
+        .updateVariable(env.id, variableId, { shared: false, sharedTeamId: undefined });
       return;
     }
   }
@@ -282,10 +306,18 @@ export function initSyncService(): void {
     if (c.teamId) pushedVersions.set(c.id, c.updatedAt);
   }
 
-  const activeTeamId = useTeamStore.getState().activeTeamId;
-  if (activeTeamId) {
-    for (const v of useTeamVariablesStore.getState().variablesByTeam[activeTeamId] ?? []) {
-      pushedVariableVersions.set(v.id, { teamId: activeTeamId, updatedAt: v.updatedAt });
+  // Seeded across every team the user belongs to, not just the currently
+  // active one — a shared variable can be pinned to a team other than
+  // whichever one is active (see `sharedTeamId`), and `runAllTeamsSync`
+  // already syncs every team's pool locally, so this data is available.
+  // Seeding only the active team here was itself part of the same bug: on a
+  // fresh launch it left every other team's variables looking "never
+  // pushed," so the first pass would try to re-create them against
+  // whatever team *is* active, instead of recognizing they already live
+  // elsewhere.
+  for (const team of useTeamStore.getState().teams) {
+    for (const v of useTeamVariablesStore.getState().variablesByTeam[team.id] ?? []) {
+      pushedVariableVersions.set(v.id, { teamId: team.id, updatedAt: v.updatedAt });
     }
   }
 
