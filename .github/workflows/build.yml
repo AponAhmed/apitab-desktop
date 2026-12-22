@@ -40,6 +40,40 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
+      # AppImage update metadata (AponAhmed/apitab-desktop#14): electron-builder
+      # builds AppImages itself rather than shelling out to the official
+      # appimagetool, so it has no equivalent of appimagetool's own `-u` flag
+      # that would normally embed update info and emit a .zsync file. Both are
+      # added here by hand, in the order that actually matters:
+      #   1. objcopy adds the .upd_info ELF section AppImageUpdate-aware
+      #      managers read (the same technique appimagetool itself uses) —
+      #      must run before either step below, since they both need to
+      #      describe the file as it's actually published, not as
+      #      electron-builder first produced it.
+      #   2. --appimage-extract verifies the now-modified AppImage still
+      #      mounts/extracts correctly — this file ships to every Linux user,
+      #      so a mistake here gets caught now rather than in a bug report.
+      #   3. zsyncmake generates the matching .AppImage.zsync (its own
+      #      checksums must be taken from the post-objcopy bytes).
+      #   4. fixupAppImageUpdateInfo.cjs corrects dist/latest-linux.yml's
+      #      sha512/size for the AppImage, which electron-builder already
+      #      wrote *before* objcopy touched the file — left as-is,
+      #      electron-updater (main/autoUpdate.ts) would reject every real
+      #      Linux auto-update as a hash mismatch against this exact asset.
+      - if: matrix.os == 'ubuntu-latest'
+        name: Embed AppImage update metadata (.upd_info + .zsync)
+        run: |
+          sudo apt-get update && sudo apt-get install -y zsync binutils
+          cd dist
+          APPIMAGE=$(ls apitab-desktop-*.AppImage)
+          printf '%s' "gh-releases-zsync|AponAhmed|apitab-desktop|latest|apitab-desktop-*.AppImage.zsync" > /tmp/updateinfo
+          objcopy --add-section .upd_info=/tmp/updateinfo --set-section-flags .upd_info=noload,readonly "$APPIMAGE"
+          chmod +x "$APPIMAGE"
+          ./"$APPIMAGE" --appimage-extract >/dev/null
+          rm -rf squashfs-root
+          zsyncmake -u "$APPIMAGE" "$APPIMAGE"
+          node ../scripts/fixupAppImageUpdateInfo.cjs "$APPIMAGE" latest-linux.yml
+
       # Unsigned builds: Windows shows an "unknown publisher" SmartScreen
       # warning and macOS needs a right-click-Open to bypass Gatekeeper,
       # until a code-signing certificate is added to this workflow.
@@ -60,6 +94,7 @@ jobs:
             dist/*.AppImage
             dist/*.deb
             dist/*.rpm
+            dist/*.zsync
             dist/latest*.yml
             dist/*.blockmap
           if-no-files-found: ignore

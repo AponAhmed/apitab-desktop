@@ -59,4 +59,21 @@ linux:
   # author otherwise, but that's "Name (parenthetical)" — not a valid
   # maintainer string, so dpkg-deb / rpmbuild would reject it.
   maintainer: Muhiminul Haque <apon2041@gmail.com>
+# AppImage-only desktop-entry fields, merged over the `linux:` block above
+# (electron-builder already generates X-AppImage-Version itself from the
+# app's own version — see AppImageTarget.js — so only the fields it doesn't
+# provide are listed here). X-AppImage-UpdateURL uses AppImageUpdate's own
+# "gh-releases-zsync" convention so update-aware AppImage managers (the
+# motivating case: AponAhmed/apitab-desktop#14) can find new releases; the
+# matching .AppImage.zsync file is generated in build.yml, since
+# electron-builder has no built-in zsync support (it builds AppImages
+# itself rather than shelling out to the official appimagetool, which is
+# the only thing that would normally provide it).
+appImage:
+  desktop:
+    entry:
+      X-AppImage-Name: ApiTab
+      X-AppImage-Arch: x86_64
+      X-AppImage-Homepage: https://github.com/AponAhmed/apitab-desktop
+      X-AppImage-UpdateURL: gh-releases-zsync|AponAhmed|apitab-desktop|latest|apitab-desktop-*.AppImage.zsync
 npmRebuild: false
