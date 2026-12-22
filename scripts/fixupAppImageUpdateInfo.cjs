@@ -1,13 +1,16 @@
 #!/usr/bin/env node
-// build.yml's "Embed AppImage update metadata" step runs `objcopy` on the
-// already-built AppImage to add the .upd_info ELF section AppImageUpdate-
-// compatible tools read (see issue AponAhmed/apitab-desktop#14) — but
-// electron-builder already wrote dist/latest-linux.yml's sha512/size for
-// that same file *before* this script ever touches it. electron-updater
-// verifies a downloaded update against that hash, so left unpatched, every
-// Linux auto-update would fail signature verification against the real
-// (modified) release asset. This rewrites just those two fields, in place,
-// to describe the file as it's actually published.
+// build.yml's "Embed AppImage update metadata" step `dd`-patches the
+// already-built AppImage's pre-reserved .upd_info section (the one
+// AppImageUpdate-compatible tools read — see issue
+// AponAhmed/apitab-desktop#14) — but electron-builder already wrote
+// dist/latest-linux.yml's sha512 for that same file *before* this script
+// ever touches it. electron-updater verifies a downloaded update against
+// that hash, so left unpatched, every Linux auto-update would fail
+// signature verification against the real (modified) release asset. This
+// rewrites that field (and size, unchanged here since the patch only
+// overwrites existing reserved bytes, but kept general in case that ever
+// stops being true), in place, to describe the file as it's actually
+// published.
 //
 // Plain text patch rather than a YAML library: avoids depending on an
 // electron-builder transitive dep (js-yaml) that isn't in this project's

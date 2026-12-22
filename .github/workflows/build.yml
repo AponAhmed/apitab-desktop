@@ -45,29 +45,57 @@ jobs:
       # appimagetool, so it has no equivalent of appimagetool's own `-u` flag
       # that would normally embed update info and emit a .zsync file. Both are
       # added here by hand, in the order that actually matters:
-      #   1. objcopy adds the .upd_info ELF section AppImageUpdate-aware
-      #      managers read (the same technique appimagetool itself uses) —
-      #      must run before either step below, since they both need to
-      #      describe the file as it's actually published, not as
-      #      electron-builder first produced it.
+      #   1. Patch the .upd_info section's bytes directly with `dd`, not
+      #      `objcopy --add-section`/`--update-section` — confirmed by hand
+      #      against a real built AppImage that both objcopy forms actively
+      #      corrupt this file: `--add-section` fails outright ("can't add
+      #      section '.upd_info': cause of error unknown", a known BFD
+      #      limitation on a file with data appended after its sections —
+      #      every ELF tool sees the trailing squashfs payload that way), and
+      #      `--update-section` "succeeds" while silently emitting only the
+      #      ~180KB ELF stub, discarding that entire payload. The static
+      #      AppImage runtime electron-builder uses (app-builder-lib's
+      #      buildStaticRuntimeAppImage) already ships a pre-reserved,
+      #      zero-filled .upd_info section sized for exactly this — the same
+      #      slot appimagetool itself writes into for a "type 2" AppImage —
+      #      so this only ever overwrites existing bytes in place, identical
+      #      file size, and touches nothing else in the file (verified with
+      #      cmp -l against the unpatched file: exactly the written byte
+      #      count differs).
       #   2. --appimage-extract verifies the now-modified AppImage still
       #      mounts/extracts correctly — this file ships to every Linux user,
       #      so a mistake here gets caught now rather than in a bug report.
       #   3. zsyncmake generates the matching .AppImage.zsync (its own
-      #      checksums must be taken from the post-objcopy bytes).
+      #      checksums must be taken from the post-patch bytes).
       #   4. fixupAppImageUpdateInfo.cjs corrects dist/latest-linux.yml's
-      #      sha512/size for the AppImage, which electron-builder already
-      #      wrote *before* objcopy touched the file — left as-is,
-      #      electron-updater (main/autoUpdate.ts) would reject every real
-      #      Linux auto-update as a hash mismatch against this exact asset.
+      #      sha512 for the AppImage (its bytes changed even though its size
+      #      didn't), which electron-builder already wrote *before* this file
+      #      was touched — left as-is, electron-updater (main/autoUpdate.ts)
+      #      would reject every real Linux auto-update as a hash mismatch
+      #      against this exact asset.
       - if: matrix.os == 'ubuntu-latest'
         name: Embed AppImage update metadata (.upd_info + .zsync)
         run: |
           sudo apt-get update && sudo apt-get install -y zsync binutils
           cd dist
           APPIMAGE=$(ls apitab-desktop-*.AppImage)
-          printf '%s' "gh-releases-zsync|AponAhmed|apitab-desktop|latest|apitab-desktop-*.AppImage.zsync" > /tmp/updateinfo
-          objcopy --add-section .upd_info=/tmp/updateinfo --set-section-flags .upd_info=noload,readonly "$APPIMAGE"
+          UPDATEINFO="gh-releases-zsync|AponAhmed|apitab-desktop|latest|apitab-desktop-*.AppImage.zsync"
+
+          LINE=$(readelf -WS "$APPIMAGE" | awk '$2 == ".upd_info"')
+          OFFSET_HEX=$(echo "$LINE" | awk '{print $5}')
+          SIZE_HEX=$(echo "$LINE" | awk '{print $6}')
+          if [ -z "$OFFSET_HEX" ]; then
+            echo "::error::.upd_info section not found in $APPIMAGE - static runtime layout may have changed"
+            exit 1
+          fi
+          OFFSET=$((16#$OFFSET_HEX))
+          SIZE=$((16#$SIZE_HEX))
+          if [ "${#UPDATEINFO}" -ge "$SIZE" ]; then
+            echo "::error::update info string (${#UPDATEINFO} bytes) doesn't fit the reserved .upd_info section ($SIZE bytes)"
+            exit 1
+          fi
+
+          printf '%s' "$UPDATEINFO" | dd of="$APPIMAGE" bs=1 seek="$OFFSET" conv=notrunc status=none
           chmod +x "$APPIMAGE"
           ./"$APPIMAGE" --appimage-extract >/dev/null
           rm -rf squashfs-root
