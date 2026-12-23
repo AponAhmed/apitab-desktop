@@ -129,9 +129,24 @@ export function clearTeamCollectionsOnLogout(): void {
 
 /**
  * Last known pushed/pulled `{teamId, updatedAt}` per *environment variable*
- * id that's flagged `shared`. Keyed by the variable's own id so a push and a
- * later pull agree on identity even though environments themselves never
- * sync — only the flagged values, via the flat per-team pool.
+ * id, but ONLY for ids this device itself shares (i.e. ones that appear, or
+ * once appeared, in `desiredSharedVariables()` below) — never for a
+ * teammate's own shared variable, even though those live in the exact same
+ * per-team pool and flow through the exact same `/sync` response.
+ *
+ * This distinction is load-bearing, not cosmetic: `onEnvironmentsChanged`'s
+ * delete-detection loop deletes (locally AND on the server) anything in this
+ * map that's no longer in `desired`. A teammate's variable can never be in
+ * this device's `desired` — it only ever exists in a DIFFERENT device's
+ * local environments — so if it ever ended up in this map, the very next
+ * `onEnvironmentsChanged` run (triggered by literally any environment-store
+ * change: switching the active environment, editing an unrelated variable,
+ * creating an environment) would delete it for real, for every teammate.
+ * This exact thing used to happen: `runSyncTick` unconditionally copied every
+ * pulled row (including teammates') into this map, and `initSyncService`
+ * seeded it the same way at startup. Never populate this map from a team's
+ * full pool again — only ever add an id that's already confirmed present in
+ * `desired`, via `seedPushedVariableVersions()` or a successful push.
  */
 const pushedVariableVersions = new Map<string, { teamId: string; updatedAt: number }>();
 
@@ -148,6 +163,31 @@ function desiredSharedVariables(
     }
   }
   return map;
+}
+
+/**
+ * Seeds `pushedVariableVersions` for every variable this device itself
+ * shares locally, by matching it against the already-synced team pool(s) —
+ * never the other way around (iterating a team's pool and importing
+ * whatever's in it), which is what let a teammate's variable leak into this
+ * map in the first place. A pinned variable only ever needs to be checked
+ * against its own pinned team; an unpinned (legacy, pre-`sharedTeamId`)
+ * share's team isn't known yet, so every team the user belongs to is
+ * checked for a matching id.
+ */
+function seedPushedVariableVersions(): void {
+  const desired = desiredSharedVariables(useEnvironmentStore.getState().environments);
+  const teamIds = useTeamStore.getState().teams.map((t) => t.id);
+  for (const [id, { teamId: pinnedTeamId }] of desired) {
+    if (pushedVariableVersions.has(id)) continue;
+    for (const teamId of pinnedTeamId ? [pinnedTeamId] : teamIds) {
+      const found = useTeamVariablesStore.getState().variablesByTeam[teamId]?.find((v) => v.id === id);
+      if (found) {
+        pushedVariableVersions.set(id, { teamId, updatedAt: found.updatedAt });
+        break;
+      }
+    }
+  }
 }
 
 /**
@@ -264,6 +304,11 @@ function onEnvironmentsChanged(
     }
   }
 
+  // Safe only because `pushedVariableVersions` is guaranteed to hold
+  // nothing but ids this device itself shares (see its doc comment) — every
+  // one of those really did just disappear from this device's own
+  // `desired`, i.e. the user unshared or deleted it locally, which is the
+  // only case that should ever delete a teammate-visible row.
   for (const [id, known] of pushedVariableVersions) {
     if (!desired.has(id)) void pushSharedVariableDelete(known.teamId, id);
   }
@@ -306,20 +351,13 @@ export function initSyncService(): void {
     if (c.teamId) pushedVersions.set(c.id, c.updatedAt);
   }
 
-  // Seeded across every team the user belongs to, not just the currently
-  // active one — a shared variable can be pinned to a team other than
-  // whichever one is active (see `sharedTeamId`), and `runAllTeamsSync`
-  // already syncs every team's pool locally, so this data is available.
-  // Seeding only the active team here was itself part of the same bug: on a
-  // fresh launch it left every other team's variables looking "never
-  // pushed," so the first pass would try to re-create them against
-  // whatever team *is* active, instead of recognizing they already live
-  // elsewhere.
-  for (const team of useTeamStore.getState().teams) {
-    for (const v of useTeamVariablesStore.getState().variablesByTeam[team.id] ?? []) {
-      pushedVariableVersions.set(v.id, { teamId: team.id, updatedAt: v.updatedAt });
-    }
-  }
+  // Only ever seeds ids this device itself shares (see
+  // `seedPushedVariableVersions` and the invariant on `pushedVariableVersions`
+  // above) — checked against every team the user belongs to, not just the
+  // currently active one, since a shared variable can be pinned to a team
+  // other than whichever one is active (see `sharedTeamId`), and
+  // `runAllTeamsSync` already syncs every team's pool locally.
+  seedPushedVariableVersions();
 
   useCollectionStore.subscribe(onCollectionsChanged);
   useEnvironmentStore.subscribe(onEnvironmentsChanged);
@@ -410,7 +448,18 @@ export async function runSyncTick(teamId: string, opts?: { silent?: boolean }): 
     for (const c of res.collections) pushedVersions.set(c.id, c.updatedAt);
     for (const id of res.deletedCollectionIds) pushedVersions.delete(id);
 
-    for (const v of res.variables) pushedVariableVersions.set(v.id, { teamId, updatedAt: v.updatedAt });
+    // Only refreshes an id already tracked (one this device itself shares)
+    // — never adds a new one straight from the pulled rows. `res.variables`
+    // includes every teammate's shared variable too, and adding those here
+    // is exactly the bug `pushedVariableVersions`'s doc comment warns about:
+    // the next `onEnvironmentsChanged` run would see them as "no longer
+    // desired" (they were never in this device's own `desired` to begin
+    // with) and delete them, locally and on the server, for every teammate.
+    for (const v of res.variables) {
+      if (pushedVariableVersions.has(v.id)) {
+        pushedVariableVersions.set(v.id, { teamId, updatedAt: v.updatedAt });
+      }
+    }
     for (const id of res.deletedVariableIds) pushedVariableVersions.delete(id);
 
     useTeamStore.getState().recordSync(teamId, res.serverTime);
