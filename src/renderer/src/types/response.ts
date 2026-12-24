@@ -25,6 +25,7 @@ export type ApiErrorType =
   | 'timeout'
   | 'abort'
   | 'invalid-url'
+  | 'script'
   | 'unknown';
 
 export interface ApiError {

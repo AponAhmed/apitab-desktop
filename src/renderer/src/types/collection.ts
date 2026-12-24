@@ -1,4 +1,4 @@
-import type { ApiRequest } from './request';
+import type { ApiRequest, KeyValue, RequestScripts } from './request';
 
 /** A nestable folder: holds sub-folders and requests. */
 export interface CollectionFolder {
@@ -6,6 +6,8 @@ export interface CollectionFolder {
   name: string;
   folders: CollectionFolder[];
   requests: ApiRequest[];
+  /** Run before/after every request inside this folder. */
+  scripts?: RequestScripts;
 }
 
 /**
@@ -17,6 +19,10 @@ export interface Collection {
   name: string;
   folders: CollectionFolder[];
   requests: ApiRequest[];
+  /** Run before/after every request in the collection. */
+  scripts?: RequestScripts;
+  /** Variables available to every request in the collection; synced when it is shared. */
+  variables?: KeyValue[];
   createdAt: number;
   updatedAt: number;
   /** Set when this collection is shared with a team; absent = local-only. */

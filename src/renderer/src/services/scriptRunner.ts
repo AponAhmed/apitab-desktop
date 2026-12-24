@@ -1,8 +1,15 @@
 import { uuid } from '@/utils/id';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { executeScriptRequest } from './requestService';
 import {
+  SANDBOX_ALIVE,
+  SANDBOX_HTTP,
+  SANDBOX_HTTP_RESULT,
   SANDBOX_READY,
   SANDBOX_RESULT,
   SANDBOX_RUN,
+  type SandboxHttpMessage,
+  type SandboxHttpResultMessage,
   type SandboxRunMessage,
 } from './sandboxProtocol';
 import type { ScriptContext, ScriptRun } from '@/types';
@@ -12,22 +19,35 @@ const empty = (error?: string): ScriptRun => ({ tests: [], logs: [], envUpdates:
 let iframe: HTMLIFrameElement | null = null;
 let ready: Promise<void> | null = null;
 let markReady: (() => void) | null = null;
-const pending = new Map<string, (r: ScriptRun) => void>();
+interface PendingRun {
+  finish: (r: ScriptRun) => void;
+  /** Restarts the stuck-script timeout. */
+  touch: () => void;
+}
+const pending = new Map<string, PendingRun>();
+
+async function performScriptRequest({ callId, request }: SandboxHttpMessage) {
+  const target = iframe?.contentWindow;
+  const result = await executeScriptRequest(request, useSettingsStore.getState().requestTimeoutMs).catch(
+    (err: Error) => ({ ok: false as const, message: err.message }),
+  );
+  const message: SandboxHttpResultMessage = { type: SANDBOX_HTTP_RESULT, callId, result };
+  target?.postMessage(message, '*');
+}
 
 function onMessage(e: MessageEvent) {
   const data = e.data;
-  if (!data) return;
+  if (!data || !iframe || e.source !== iframe.contentWindow) return;
   if (data.type === SANDBOX_READY) {
     markReady?.();
     return;
   }
   if (data.type === SANDBOX_RESULT && typeof data.id === 'string') {
-    const cb = pending.get(data.id);
-    if (cb) {
-      pending.delete(data.id);
-      cb(data.result as ScriptRun);
-    }
+    pending.get(data.id)?.finish(data.result as ScriptRun);
+    return;
   }
+  if (data.type === SANDBOX_ALIVE) pending.get(data.id)?.touch();
+  if (data.type === SANDBOX_HTTP && pending.has(data.id)) void performScriptRequest(data as SandboxHttpMessage);
 }
 
 function ensureIframe(): Promise<void> {
@@ -65,11 +85,15 @@ function reset() {
   iframe = null;
   ready = null;
   markReady = null;
-  for (const cb of pending.values()) cb(empty('Script sandbox was reset.'));
+  for (const run of [...pending.values()]) run.finish(empty('Script sandbox was reset.'));
   pending.clear();
 }
 
-/** Runs a user script in the sandbox and resolves with its result. */
+/**
+ * Runs a user script in the sandbox and resolves with its result. `timeoutMs`
+ * is how long the sandbox may go silent (i.e. be stuck in a loop), not a limit
+ * on scripts that are legitimately waiting for a request or timer.
+ */
 export async function runScript(
   code: string,
   context: ScriptContext,
@@ -93,11 +117,15 @@ export async function runScript(
       clearTimeout(timer);
       resolve(r);
     };
-    pending.set(id, finish);
-    timer = setTimeout(() => {
-      reset(); // tear down a possibly stuck (infinite-loop) sandbox
-      finish(empty('Script timed out (possible infinite loop).'));
-    }, timeoutMs);
+    const touch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        finish(empty('Script timed out (possible infinite loop).'));
+        reset(); // tear down a possibly stuck (infinite-loop) sandbox
+      }, timeoutMs);
+    };
+    pending.set(id, { finish, touch });
+    touch();
     target.postMessage(message, '*');
   });
 }

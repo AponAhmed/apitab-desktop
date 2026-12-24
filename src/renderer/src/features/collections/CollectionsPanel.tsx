@@ -9,6 +9,7 @@ import {
   FolderPlus,
   Inbox,
   Pencil,
+  ScrollText,
   Play,
   Plus,
   Search,
@@ -38,6 +39,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { PromptDialog } from '@/components/PromptDialog';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { AssignmentRow } from '@/components/PendingAssignmentsBell';
+import { ContainerSettingsDialog } from './ContainerSettingsDialog';
 import { ShareToTeamDialog } from './ShareToTeamDialog';
 import { RunnerPanel } from '@/features/runner/RunnerPanel';
 import { useStressTestStore } from '@/stores/stressTestStore';
@@ -89,6 +91,7 @@ interface CollectionActions {
   deleteRequest: (req: ApiRequest) => void;
   concurrentTest: (req: ApiRequest) => void;
   shareToTeam: (collectionId: string) => void;
+  openSettings: (containerId: string) => void;
   unshare: (container: Container) => void;
   moveFolder: (folderId: string, targetContainerId: string, referenceId?: string, position?: 'before' | 'after') => void;
   moveRequest: (requestId: string, targetContainerId: string, referenceId?: string, position?: 'before' | 'after') => void;
@@ -223,6 +226,11 @@ const ContainerNode = memo(function ContainerNode({
       label: root ? 'Run collection' : 'Run folder',
       icon: Play,
       onClick: () => actions.runContainer(container),
+    },
+    {
+      label: root ? 'Scripts & variables…' : 'Scripts…',
+      icon: ScrollText,
+      onClick: () => actions.openSettings(container.id),
     },
     { label: 'Rename', icon: Pencil, onClick: () => actions.rename(container) },
     { label: 'Duplicate', icon: Copy, onClick: () => actions.duplicate(container.id) },
@@ -611,6 +619,7 @@ export function CollectionsPanel() {
       deleteRequest: (req) => setDeleteTarget({ id: req.id, name: req.name, kind: 'request' }),
       concurrentTest: (req) => useStressTestStore.getState().openConfig(req),
       shareToTeam: (collectionId) => openShareToTeam(collectionId),
+      openSettings: (containerId) => useDialogStore.getState().openContainerSettings(containerId),
       moveFolder,
       moveRequest,
       reorderCollections,
@@ -928,6 +937,7 @@ export function CollectionsPanel() {
         onClose={() => setUnshareTarget(null)}
       />
       <ShareToTeamDialog />
+      <ContainerSettingsDialog />
       <RunnerPanel />
       <StressTestConfigModal />
     </div>

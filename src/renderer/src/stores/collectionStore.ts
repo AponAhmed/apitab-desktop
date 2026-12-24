@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { cloneRequest } from '@/utils/defaults';
+import { cloneRequest, emptyKeyValue } from '@/utils/defaults';
 import { uuid } from '@/utils/id';
 import {
   cloneFolderWithNewIds,
@@ -21,7 +21,7 @@ import {
   type CollectionExport,
 } from '@/utils/collectionIO';
 import { browserLocalStorage } from './persist';
-import type { ApiRequest, Collection } from '@/types';
+import type { ApiRequest, Collection, KeyValue, RequestScripts } from '@/types';
 
 interface CollectionState {
   collections: Collection[];
@@ -36,6 +36,8 @@ interface CollectionState {
   createCollection: (name: string) => Collection;
   createFolder: (parentContainerId: string, name: string) => void;
   renameContainer: (containerId: string, name: string) => void;
+  setContainerScripts: (containerId: string, scripts: RequestScripts) => void;
+  setCollectionVariables: (collectionId: string, variables: KeyValue[]) => void;
   deleteContainer: (containerId: string) => void;
   restoreCollection: (collectionId: string) => void;
   permanentlyDeleteCollection: (collectionId: string) => void;
@@ -136,6 +138,23 @@ export const useCollectionStore = create<CollectionState>()(
           return { collections: next };
         }),
 
+      setContainerScripts: (containerId, scripts) =>
+        set((s) => {
+          const next = structuredClone(s.collections);
+          const c = findContainer(next, containerId);
+          if (!c) return s;
+          c.scripts = scripts;
+          bump(next, containerId);
+          return { collections: next };
+        }),
+
+      setCollectionVariables: (collectionId, variables) =>
+        set((s) => ({
+          collections: s.collections.map((c) =>
+            c.id === collectionId ? { ...c, variables, updatedAt: Date.now() } : c,
+          ),
+        })),
+
       deleteContainer: (containerId) =>
         set((s) => {
           const rootIndex = s.collections.findIndex((c) => c.id === containerId);
@@ -189,6 +208,8 @@ export const useCollectionStore = create<CollectionState>()(
               name: `${orig.name} Copy`,
               folders: orig.folders.map(cloneFolderWithNewIds),
               requests: orig.requests.map((r) => cloneRequest(r, { name: r.name })),
+              scripts: orig.scripts,
+              variables: orig.variables,
               createdAt: now,
               updatedAt: now,
             };
@@ -314,6 +335,8 @@ export const useCollectionStore = create<CollectionState>()(
           name: base.name,
           folders: base.folders.map(cloneFolderWithNewIds),
           requests: base.requests.map((r) => cloneRequest(r, { name: r.name })),
+          scripts: base.scripts,
+          variables: base.variables,
           createdAt: now,
           updatedAt: now,
         };
@@ -327,6 +350,19 @@ export const useCollectionStore = create<CollectionState>()(
           const target = findContainer(next, containerId);
           if (!target) return s;
           target.folders.push(cloneFolderWithNewIds(exportToFolder(data)));
+          // Only a collection root can hold variables, so an imported
+          // collection's move up to the one it now lives in.
+          const owner = findOwnerCollection(next, containerId);
+          const imported = (data.item as Collection).variables ?? [];
+          if (owner && imported.length) {
+            const existing = new Set((owner.variables ?? []).map((v) => v.key.trim()));
+            owner.variables = [
+              ...(owner.variables ?? []),
+              ...imported
+                .filter((v) => v.key.trim() !== '' && !existing.has(v.key.trim()))
+                .map((v) => emptyKeyValue({ key: v.key, value: v.value, enabled: v.enabled })),
+            ];
+          }
           bump(next, containerId);
           return { collections: next };
         }),

@@ -18,6 +18,7 @@ const ERROR_TITLES: Record<ApiErrorType, string> = {
   timeout: 'Request Timed Out',
   abort: 'Request Cancelled',
   'invalid-url': 'Invalid URL',
+  script: 'Stopped by script',
   unknown: 'Request Failed',
 };
 

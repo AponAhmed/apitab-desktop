@@ -4,12 +4,10 @@ import { createRequest, emptyKeyValue } from '@/utils/defaults';
 import { formatJson } from '@/utils/json';
 import { paramsFromUrl, pathVariableNamesFromUrl, urlWithParams } from '@/utils/query';
 import { uuid } from '@/utils/id';
-import { applyEnvUpdates, executeRequest, prepareRequest } from '@/services/requestService';
-import { runScript } from '@/services/scriptRunner';
+import { sendWithScripts } from '@/services/scriptedRequest';
 import { parseCurl, type ParseCurlResult } from '@/utils/curl';
 import { browserLocalStorage } from './persist';
 import { binaryFileKey, useFileStore } from './fileStore';
-import { useEnvironmentStore } from './environmentStore';
 import { useSettingsStore } from './settingsStore';
 import { useHistoryStore } from './historyStore';
 import { buildConsoleEntry, useConsoleStore } from './consoleStore';
@@ -49,7 +47,7 @@ function sanitizeKeyValue(kv: KeyValue): KeyValue {
 }
 
 /** Ensures a key/value list always ends with one blank row for quick entry. */
-function withTrailingRow(rows: KeyValue[]): KeyValue[] {
+export function withTrailingRow(rows: KeyValue[]): KeyValue[] {
   const sanitized = rows.map(sanitizeKeyValue);
   const last = sanitized[sanitized.length - 1];
   // A form-data row switched to file mode counts as "filled in" even with
@@ -335,155 +333,59 @@ export const useRequestStore = create<RequestState>()(
           if (get().isLoading) return;
           set({ isLoading: true, error: null, scriptRun: null });
 
-          const envStore = useEnvironmentStore.getState();
-          const activeEnvId = envStore.activeEnvironmentId;
-          let vars = { ...envStore.getActiveVariables() };
-          const timeout = useSettingsStore.getState().requestTimeoutMs;
-          const scriptRun: ScriptRunResult = {};
+          const { savedRef } = get();
+          const { prepared, resolved, response, error, scriptRun } = await sendWithScripts({
+            request,
+            savedRequestId: savedRef?.requestId ?? null,
+            // Show the response as soon as it arrives, without waiting for test scripts.
+            onResponse: (received) => set({ response: received, error: null, sentAt: Date.now() }),
+          });
 
-          try {
-            // Pre-request script (may set environment variables used below).
-            if (request.scripts.preRequest.trim()) {
-              const preview = prepareRequest(request, vars);
-              scriptRun.pre = await runScript(request.scripts.preRequest, {
-                request: {
-                  method: preview.method,
-                  url: preview.url,
-                  headers: headersToRecord(preview.headers),
-                },
-                environment: vars,
-              });
-              vars = applyEnvUpdates(vars, scriptRun.pre.envUpdates, activeEnvId);
-            }
-
-            const { prepared, result } = await executeRequest(request, vars, timeout);
-
-            if (result.ok) {
-              set({ response: result.response, error: null, sentAt: Date.now() });
-
-              // Post-response script (tests / assertions).
-              if (request.scripts.postResponse.trim()) {
-                scriptRun.post = await runScript(request.scripts.postResponse, {
-                  request: {
-                    method: prepared.method,
-                    url: prepared.url,
-                    headers: headersToRecord(prepared.headers),
-                  },
-                  response: {
-                    status: result.response.status,
-                    statusText: result.response.statusText,
-                    headers: result.response.headers,
-                    body: result.response.body,
-                    timeMs: result.response.timeMs,
-                    sizeBytes: result.response.sizeBytes,
-                  },
-                  environment: vars,
-                });
-                vars = applyEnvUpdates(vars, scriptRun.post.envUpdates, activeEnvId);
-              }
-            } else {
-              set({ response: null, error: result.error, sentAt: Date.now() });
-            }
-
-            const hasScriptOutput = Boolean(scriptRun.pre || scriptRun.post);
-            const showTests = Boolean(
-              scriptRun.pre?.error ||
-                scriptRun.post?.error ||
-                scriptRun.pre?.tests.length ||
-                scriptRun.post?.tests.length ||
-                scriptRun.pre?.logs.length ||
-                scriptRun.post?.logs.length,
-            );
-            const finalScriptRun = hasScriptOutput ? scriptRun : null;
-            set((s) => ({
-              isLoading: false,
-              scriptRun: finalScriptRun,
-              activeResponseTab: showTests ? 'tests' : result.ok ? 'body' : s.activeResponseTab,
-            }));
-            useResponseCacheStore.getState().setCached(responseCacheKey(request, get().savedRef), {
-              response: result.ok ? result.response : null,
-              error: result.ok ? null : result.error,
-              scriptRun: finalScriptRun,
-              sentAt: Date.now(),
-            });
-
-            useHistoryStore.getState().addEntry(
-              {
-                id: uuid(),
-                method: request.method,
-                url: prepared.url || request.url,
-                timestamp: Date.now(),
-                status: result.ok ? result.response.status : undefined,
-                request: structuredClone(request),
-                response: result.ok ? result.response : null,
-                error: result.ok ? null : result.error,
-                scriptRun: finalScriptRun,
-              },
-              useSettingsStore.getState().historyLimit,
-            );
-
-            useConsoleStore.getState().addEntry(
-              buildConsoleEntry({
-                requestId: request.id,
-                requestName: request.name || request.url,
-                method: request.method,
-                prepared,
-                resolved: true,
-                response: result.ok ? result.response : null,
-                error: result.ok ? null : result.error,
-                scriptRun: finalScriptRun,
-              }),
-            );
-          } catch (err) {
-            const caughtError: ApiError = { type: 'unknown', message: (err as Error).message };
-            const caughtScriptRun = scriptRun.pre || scriptRun.post ? scriptRun : null;
-            set({
-              response: null,
-              error: caughtError,
-              isLoading: false,
-              scriptRun: caughtScriptRun,
-              sentAt: Date.now(),
-            });
-            useResponseCacheStore.getState().setCached(responseCacheKey(request, get().savedRef), {
-              response: null,
-              error: caughtError,
-              scriptRun: caughtScriptRun,
-              sentAt: Date.now(),
-            });
-
-            // Best-effort console entry even on a caught failure — this is
-            // exactly the case a debug console exists for. prepareRequest is
-            // pure/synchronous, safe to call again purely for display, using
-            // whatever vars the pre-request script's envUpdates already
-            // applied (see the `let vars` above).
-            try {
-              useConsoleStore.getState().addEntry(
-                buildConsoleEntry({
-                  requestId: request.id,
-                  requestName: request.name || request.url,
-                  method: request.method,
-                  prepared: prepareRequest(request, vars),
-                  resolved: true,
-                  response: null,
-                  error: caughtError,
-                  scriptRun: caughtScriptRun,
-                }),
-              );
-            } catch {
-              useConsoleStore.getState().addEntry(
-                buildConsoleEntry({
-                  requestId: request.id,
-                  requestName: request.name || request.url,
-                  method: request.method,
-                  prepared: { method: request.method, url: request.url, headers: [], bodyType: 'none', body: null },
-                  resolved: false,
-                  response: null,
-                  error: caughtError,
-                  scriptRun: caughtScriptRun,
-                }),
-              );
-            }
-          }
+          const showTests = [scriptRun?.pre, scriptRun?.post].some(
+            (run) => run && (run.error || run.tests.length || run.logs.length),
+          );
+          const sentAt = Date.now();
+          set((s) => ({
+            response,
+            error,
+            isLoading: false,
+            scriptRun,
+            sentAt: response ? s.sentAt : sentAt,
+            // A failed request's own message is on the Body tab, so stay there.
+            activeResponseTab: error ? 'body' : showTests ? 'tests' : 'body',
+          }));
+          useResponseCacheStore.getState().setCached(responseCacheKey(request, get().savedRef), {
+            response,
+            error,
+            scriptRun,
+            sentAt,
+          });
+          useHistoryStore.getState().addEntry(
+            {
+              id: uuid(),
+              method: request.method,
+              url: prepared.url || request.url,
+              timestamp: sentAt,
+              status: response?.status,
+              request: structuredClone(request),
+              response,
+              error,
+              scriptRun,
+            },
+            useSettingsStore.getState().historyLimit,
+          );
+          useConsoleStore.getState().addEntry(
+            buildConsoleEntry({
+              requestId: request.id,
+              requestName: request.name || request.url,
+              method: prepared.method,
+              prepared,
+              resolved,
+              response,
+              error,
+              scriptRun,
+            }),
+          );
         },
 
         newRequest: () =>

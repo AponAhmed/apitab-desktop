@@ -1,5 +1,6 @@
 import { API_BASE_URL, API_KEY } from '@/config/server';
 import { useAccountStore } from '@/stores/accountStore';
+import { defaultScripts } from '@/utils/defaults';
 import type {
   AdminNotification,
   AuthSession,
@@ -149,6 +150,8 @@ export const apiClient = {
       name: collection.name,
       folders: collection.folders,
       requests: collection.requests,
+      scripts: collection.scripts ?? defaultScripts(),
+      variables: collection.variables ?? [],
       createdAt: collection.createdAt,
       updatedAt: collection.updatedAt,
       ...(userIds.length ? { userIds } : {}),
@@ -159,6 +162,8 @@ export const apiClient = {
       name: collection.name,
       folders: collection.folders,
       requests: collection.requests,
+      scripts: collection.scripts ?? defaultScripts(),
+      variables: collection.variables ?? [],
       updatedAt: collection.updatedAt,
     }),
 

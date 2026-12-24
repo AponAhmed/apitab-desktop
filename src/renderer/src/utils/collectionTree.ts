@@ -38,8 +38,14 @@ function sanitizeApiRequest(req: ApiRequest): ApiRequest {
 
 /** Backfills missing `folders`/`requests` and sanitizes corrupted key/value fields on legacy persisted data. */
 export function normalizeContainer<T extends Container>(container: T): T {
+  const { scripts } = container;
+  const variables = (container as Partial<Collection>).variables;
   return {
     ...container,
+    scripts: scripts
+      ? { preRequest: scripts.preRequest ?? '', postResponse: scripts.postResponse ?? '' }
+      : undefined,
+    ...(variables ? { variables: sanitizeRows(variables) } : {}),
     folders: (container.folders ?? []).map(normalizeContainer),
     requests: (container.requests ?? []).map(sanitizeApiRequest),
   };
@@ -122,6 +128,23 @@ function findRequestIn(container: Container, requestId: string): RequestLocation
   return null;
 }
 
+/** Containers from the collection root down to the one holding `requestId` (empty if it isn't in any). */
+export function findRequestPath(collections: Collection[], requestId: string): Container[] {
+  const walk = (container: Container): Container[] | null => {
+    if (container.requests.some((r) => r.id === requestId)) return [container];
+    for (const f of container.folders) {
+      const rest = walk(f);
+      if (rest) return [container, ...rest];
+    }
+    return null;
+  };
+  for (const c of collections) {
+    const path = walk(c);
+    if (path) return path;
+  }
+  return [];
+}
+
 /** The collection that owns a given container/folder id. */
 export function findOwnerCollection(collections: Collection[], id: string): Collection | null {
   return collections.find((c) => containsContainer(c, id)) ?? null;
@@ -175,6 +198,7 @@ export function cloneFolderWithNewIds(folder: CollectionFolder): CollectionFolde
     name: folder.name,
     folders: folder.folders.map(cloneFolderWithNewIds),
     requests: folder.requests.map((r) => cloneRequest(r, { name: r.name })),
+    ...(folder.scripts ? { scripts: { ...folder.scripts } } : {}),
   };
 }
 

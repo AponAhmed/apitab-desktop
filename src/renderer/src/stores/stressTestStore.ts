@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 import { runStressTest, type StressTestRunHandle } from '@/services/stressTestRunner';
+import { useCollectionStore } from './collectionStore';
 import { useEnvironmentStore } from './environmentStore';
+import { useScriptVariablesStore } from './scriptVariablesStore';
+import { findRequestPath } from '@/utils/collectionTree';
+import { collectionVariableMap, rowsToMap } from '@/utils/variableScope';
 import { useSettingsStore } from './settingsStore';
 import { uuid } from '@/utils/id';
 import type { ApiRequest, StressTestConfig, StressTestRun } from '@/types';
@@ -50,7 +54,14 @@ export const useStressTestStore = create<StressTestState>()((set, get) => ({
     // Snapshot here — the single enforced chokepoint — so later edits to the
     // live request/environment can never affect an already-running test.
     const requestSnapshot = structuredClone(request);
-    const varsSnapshot = { ...useEnvironmentStore.getState().getActiveVariables() };
+    const { collections } = useCollectionStore.getState();
+    const root = findRequestPath(collections, request.id)[0];
+    const { globals, collectionValues } = useScriptVariablesStore.getState();
+    const varsSnapshot = {
+      ...rowsToMap(globals),
+      ...collectionVariableMap(collections.find((c) => c.id === root?.id), collectionValues),
+      ...useEnvironmentStore.getState().getActiveVariables(),
+    };
     const timeoutMs = useSettingsStore.getState().requestTimeoutMs;
 
     const run: StressTestRun = {

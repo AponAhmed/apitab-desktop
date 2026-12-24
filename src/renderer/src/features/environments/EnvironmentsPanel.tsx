@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -14,6 +14,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useEnvironmentStore } from '@/stores/environmentStore';
+import { withTrailingRow } from '@/stores/requestStore';
+import { useScriptVariablesStore } from '@/stores/scriptVariablesStore';
 import { useTeamStore } from '@/stores/teamStore';
 import { useTeamVariablesStore } from '@/stores/teamVariablesStore';
 import { unshareTeamVariable } from '@/services/syncService';
@@ -124,6 +126,55 @@ function TeamSharedVariablesSection() {
         onConfirm={() => deleteTarget && unshareTeamVariable(activeTeamId, deleteTarget.id)}
         onClose={() => setDeleteTarget(null)}
       />
+    </div>
+  );
+}
+
+/** Variables available everywhere, whichever environment is active. */
+function GlobalVariablesSection() {
+  const globals = useScriptVariablesStore((s) => s.globals);
+  const setGlobals = useScriptVariablesStore((s) => s.setGlobals);
+  const [open, setOpen] = useState(false);
+  const rows = useMemo(() => withTrailingRow(globals), [globals]);
+  const count = globals.filter((g) => g.key.trim() !== '').length;
+
+  return (
+    <div className="mt-2 border-t border-slate-200 px-1 pt-2 dark:border-slate-800">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-1 px-1.5 py-1 text-left"
+      >
+        {open ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        )}
+        <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <span className="truncate text-xs font-semibold text-slate-700 dark:text-slate-200">Globals</span>
+        <span className="ml-auto shrink-0 rounded-full bg-slate-100 px-1.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+          {count}
+        </span>
+      </button>
+      {open && (
+        <div className="p-1.5">
+          <KeyValueEditor
+            rows={rows}
+            onChange={(id, patch) =>
+              setGlobals(withTrailingRow(rows.map((r) => (r.id === id ? { ...r, ...patch } : r))))
+            }
+            onRemove={(id) => setGlobals(rows.filter((r) => r.id !== id))}
+            keyPlaceholder="Variable"
+            valuePlaceholder="Value"
+            enableVariables={false}
+            columnRatio={['0.75fr', '1.25fr']}
+          />
+          <p className="mt-1.5 px-0.5 text-[11px] text-slate-400">
+            Available in every collection and environment, on this device only. Collection and environment variables
+            with the same name win.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -275,6 +326,7 @@ export function EnvironmentsPanel() {
           })
         )}
 
+        <GlobalVariablesSection />
         <TeamSharedVariablesSection />
       </div>
 

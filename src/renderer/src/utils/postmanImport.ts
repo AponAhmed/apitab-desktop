@@ -2,7 +2,7 @@ import { uuid } from './id';
 import { createRequest, defaultAuth, defaultBody, defaultScripts, emptyKeyValue } from './defaults';
 import { formatJson } from './json';
 import { paramsFromUrl, pathVariableNamesFromUrl } from './query';
-import { COLLECTION_EXPORT_VERSION, type CollectionExport, type SharedVariable } from './collectionIO';
+import { COLLECTION_EXPORT_VERSION, type CollectionExport } from './collectionIO';
 import type {
   ApiRequest,
   AuthConfig,
@@ -82,7 +82,8 @@ interface PostmanItem {
 interface PostmanCollectionFile {
   info?: { name?: string; schema?: string };
   item?: PostmanItem[];
-  variable?: { key?: string; value?: string }[];
+  event?: PostmanScriptEvent[];
+  variable?: { key?: string; value?: unknown; disabled?: boolean }[];
 }
 
 interface PostmanEnvironmentFile {
@@ -280,7 +281,13 @@ function convertItems(items: PostmanItem[] | undefined): {
   for (const item of items ?? []) {
     if (isFolderItem(item)) {
       const sub = convertItems(item.item);
-      folders.push({ id: uuid(), name: item.name || 'Folder', folders: sub.folders, requests: sub.requests });
+      folders.push({
+        id: uuid(),
+        name: item.name || 'Folder',
+        folders: sub.folders,
+        requests: sub.requests,
+        scripts: convertScripts(item.event),
+      });
     } else if (item.request) {
       requests.push(convertRequestItem(item));
     }
@@ -323,9 +330,15 @@ function parsePostmanEnvironment(obj: PostmanEnvironmentFile): Environment {
 function parsePostmanCollection(obj: PostmanCollectionFile): CollectionExport {
   const { folders, requests } = convertItems(obj.item);
   const now = Date.now();
-  const variables: SharedVariable[] = (obj.variable ?? [])
-    .filter((v): v is { key: string; value?: string } => typeof v.key === 'string' && v.key.trim() !== '')
-    .map((v) => ({ key: v.key, value: v.value ?? '' }));
+  const variables = (obj.variable ?? [])
+    .filter((v) => typeof v.key === 'string' && v.key.trim() !== '')
+    .map((v) =>
+      emptyKeyValue({
+        key: v.key,
+        value: typeof v.value === 'object' && v.value !== null ? JSON.stringify(v.value) : String(v.value ?? ''),
+        enabled: !v.disabled,
+      }),
+    );
 
   return {
     app: 'apitab',
@@ -337,10 +350,11 @@ function parsePostmanCollection(obj: PostmanCollectionFile): CollectionExport {
       name: obj.info?.name || 'Imported Collection',
       folders,
       requests,
+      scripts: convertScripts(obj.event),
+      variables,
       createdAt: now,
       updatedAt: now,
     },
-    ...(variables.length ? { environmentVariables: variables } : {}),
   };
 }
 

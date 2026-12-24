@@ -16,7 +16,12 @@ interface RunnerState {
   isRunning: boolean;
   stopRequested: boolean;
   recordHistory: boolean;
+  iterations: number;
+  dataFile: { name: string; rows: Record<string, unknown>[] } | null;
   setRecordHistory: (recordHistory: boolean) => void;
+  setIterations: (iterations: number) => void;
+  /** Also sets the iteration count to one per data row. */
+  setDataFile: (dataFile: RunnerState['dataFile']) => void;
   /** Opens the panel for a collection/folder, ready to run once the user confirms the environment. */
   openFor: (containerName: string, requests: ApiRequest[]) => void;
   start: () => void;
@@ -33,8 +38,12 @@ export const useRunnerStore = create<RunnerState>()((set, get) => ({
   isRunning: false,
   stopRequested: false,
   recordHistory: true,
+  iterations: 1,
+  dataFile: null,
 
   setRecordHistory: (recordHistory) => set({ recordHistory }),
+  setIterations: (iterations) => set({ iterations: Math.min(1000, Math.max(1, Math.floor(iterations) || 1)) }),
+  setDataFile: (dataFile) => set({ dataFile, iterations: dataFile?.rows.length ?? 1 }),
 
   openFor: (containerName, requests) =>
     set({
@@ -45,10 +54,12 @@ export const useRunnerStore = create<RunnerState>()((set, get) => ({
       summary: null,
       isRunning: false,
       stopRequested: false,
+      iterations: 1,
+      dataFile: null,
     }),
 
   start: () => {
-    const { isRunning, pendingRequests, recordHistory } = get();
+    const { isRunning, pendingRequests, recordHistory, iterations, dataFile } = get();
     if (isRunning || pendingRequests.length === 0) return;
     set({ isRunning: true, stopRequested: false, results: [], summary: null });
 
@@ -56,7 +67,7 @@ export const useRunnerStore = create<RunnerState>()((set, get) => ({
       pendingRequests,
       (result) => set((s) => ({ results: [...s.results, result] })),
       () => get().stopRequested,
-      { recordHistory },
+      { recordHistory, iterations, data: dataFile?.rows },
     ).then((summary) => set({ isRunning: false, summary }));
   },
 

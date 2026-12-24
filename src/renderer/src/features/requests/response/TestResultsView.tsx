@@ -29,7 +29,8 @@ export function TestResultsView() {
     );
   }
 
-  const passed = tests.filter((t) => t.passed).length;
+  const ran = tests.filter((t) => !t.skipped);
+  const passed = ran.filter((t) => t.passed).length;
 
   return (
     <div className="h-full space-y-3 overflow-auto pr-1">
@@ -38,9 +39,9 @@ export function TestResultsView() {
           <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
             {passed} passed
           </span>
-          {tests.length - passed > 0 && (
+          {ran.length - passed > 0 && (
             <span className="rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-700 dark:bg-red-950 dark:text-red-300">
-              {tests.length - passed} failed
+              {ran.length - passed} failed
             </span>
           )}
         </div>
@@ -77,7 +78,10 @@ export function TestResultsView() {
                 <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500" />
               )}
               <div className="min-w-0">
-                <p className="text-slate-700 dark:text-slate-200">{t.name}</p>
+                <p className="text-slate-700 dark:text-slate-200">
+                  {t.name}
+                  {t.skipped && <span className="text-slate-400"> (skipped)</span>}
+                </p>
                 {!t.passed && t.error && (
                   <p className="font-mono text-[11px] text-red-600 dark:text-red-400">{t.error}</p>
                 )}

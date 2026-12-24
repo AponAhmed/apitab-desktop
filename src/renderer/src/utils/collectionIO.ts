@@ -81,6 +81,7 @@ export function exportToFolder(data: CollectionExport): CollectionFolder {
     name: item.name,
     folders: item.folders,
     requests: item.requests,
+    ...(item.scripts ? { scripts: item.scripts } : {}),
   };
 }
 
@@ -93,6 +94,8 @@ export function exportToCollection(data: CollectionExport): Collection {
     name: item.name,
     folders: item.folders,
     requests: item.requests,
+    ...(item.scripts ? { scripts: item.scripts } : {}),
+    variables: (item as Collection).variables ?? [],
     createdAt: (item as Collection).createdAt ?? now,
     updatedAt: now,
   };

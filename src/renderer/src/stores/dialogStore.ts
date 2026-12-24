@@ -5,6 +5,8 @@ interface DialogState {
   importCurlOpen: boolean;
   loginOpen: boolean;
   shareToTeamCollectionId: string | null;
+  /** Collection or folder whose scripts/variables are being edited. */
+  containerSettingsId: string | null;
   /**
    * Desktop has no separate options-page surface (unlike the extension's
    * `browser.runtime.openOptionsPage()`) — Settings renders as an in-window
@@ -19,6 +21,8 @@ interface DialogState {
   closeLogin: () => void;
   openShareToTeam: (collectionId: string) => void;
   closeShareToTeam: () => void;
+  openContainerSettings: (containerId: string) => void;
+  closeContainerSettings: () => void;
   openSettings: () => void;
   closeSettings: () => void;
 }
@@ -29,6 +33,7 @@ export const useDialogStore = create<DialogState>((set) => ({
   importCurlOpen: false,
   loginOpen: false,
   shareToTeamCollectionId: null,
+  containerSettingsId: null,
   settingsOpen: false,
   openSaveRequest: () => set({ saveRequestOpen: true }),
   closeSaveRequest: () => set({ saveRequestOpen: false }),
@@ -38,6 +43,8 @@ export const useDialogStore = create<DialogState>((set) => ({
   closeLogin: () => set({ loginOpen: false }),
   openShareToTeam: (collectionId) => set({ shareToTeamCollectionId: collectionId }),
   closeShareToTeam: () => set({ shareToTeamCollectionId: null }),
+  openContainerSettings: (containerId) => set({ containerSettingsId: containerId }),
+  closeContainerSettings: () => set({ containerSettingsId: null }),
   openSettings: () => set({ settingsOpen: true }),
   closeSettings: () => set({ settingsOpen: false }),
 }));
