@@ -88,7 +88,7 @@ Cross-platform installers are built with [electron-builder](https://www.electron
 | Platform | Command | Output |
 | --- | --- | --- |
 | Windows | `npm run dist:win` | NSIS installer, x64 (`dist/apitab-desktop-<version>-setup.exe`) |
-| macOS | `npm run dist:mac` | DMG, x64 + arm64 (`dist/apitab-desktop-<version>.dmg`) |
+| macOS | `npm run dist:mac` | DMG, x64 + arm64 (`dist/apitab-desktop-<version>-<arch>.dmg`) |
 | Linux | `npm run dist:linux` | AppImage + tar.gz, x64 |
 | All (current OS only) | `npm run dist` | Whichever target(s) the host OS supports |
 

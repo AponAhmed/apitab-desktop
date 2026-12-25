@@ -39,6 +39,10 @@ nsis:
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
 mac:
+  # ${arch} is required: both builds land in dist/, and without it the arm64
+  # dmg silently overwrites the x64 one (every release up to v1.4.44).
+  # electron-updater also relies on "arm64" being in the filename.
+  artifactName: ${name}-${version}-${arch}.${ext}
   entitlementsInherit: build/entitlements.mac.plist
   target:
     - target: dmg

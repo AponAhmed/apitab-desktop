@@ -64,11 +64,12 @@ async function resolveWhatsNew(): Promise<void> {
   }
 }
 
-// The release asset naming this repo has used for every dmg so far (see
-// electron-builder.yml's top-level `artifactName` and the mac target, which
-// builds a single universal x64+arm64 dmg — no per-arch filename needed).
+// Must match the mac `artifactName` in electron-builder.yml, which ships one
+// dmg per architecture. The Rosetta check moves someone running the Intel
+// build on an Apple Silicon Mac over to the native one.
 function macDownloadUrl(version: string): string {
-  return `https://github.com/AponAhmed/apitab-desktop/releases/download/v${version}/apitab-desktop-${version}.dmg`;
+  const arch = process.arch === 'arm64' || app.runningUnderARM64Translation ? 'arm64' : 'x64';
+  return `https://github.com/AponAhmed/apitab-desktop/releases/download/v${version}/apitab-desktop-${version}-${arch}.dmg`;
 }
 
 autoUpdater.on('checking-for-update', () => setStatus({ state: 'checking' }));

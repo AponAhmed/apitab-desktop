@@ -102,6 +102,17 @@ jobs:
           zsyncmake -u "$APPIMAGE" "$APPIMAGE"
           node ../scripts/fixupAppImageUpdateInfo.cjs "$APPIMAGE" latest-linux.yml
 
+      # Installed Mac apps up to v1.4.44 open the un-suffixed dmg URL to update,
+      # and all of them are arm64 (see the mac artifactName comment in
+      # electron-builder.yml), so keep publishing that name as an arm64 copy.
+      # Also fails the build if either architecture's dmg is missing.
+      - if: matrix.os == 'macos-latest'
+        name: Check both dmgs and add the legacy filename
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          test -s "dist/apitab-desktop-$VERSION-x64.dmg"
+          cp "dist/apitab-desktop-$VERSION-arm64.dmg" "dist/apitab-desktop-$VERSION.dmg"
+
       # Unsigned builds: Windows shows an "unknown publisher" SmartScreen
       # warning and macOS needs a right-click-Open to bypass Gatekeeper,
       # until a code-signing certificate is added to this workflow.
