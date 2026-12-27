@@ -7,6 +7,11 @@ import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import * as uuid from 'uuid';
 import { parse as parseCsv } from 'csv-parse/browser/esm/sync';
+import { Buffer } from 'buffer/';
+import * as cheerio from 'cheerio/slim';
+import querystring from 'querystring-es3';
+import nodeUrl from 'url/';
+import { resolveString } from './variables';
 
 /*
  * The libraries Postman's sandbox ships, for `require(...)` and the `_` /
@@ -65,6 +70,37 @@ export function validateSchema(schema: any, data: unknown): string | null {
   return ajv.validate(schema, data) ? null : ajv.errorsText(ajv.errors, { dataVar: 'data' });
 }
 
+/**
+ * The one piece of Postman's SDK that scripts commonly reach for (it predates
+ * `pm.variables.replaceIn`). Anything else in it fails with a clear message.
+ */
+const postmanCollection = new Proxy(
+  {
+    Property: {
+      replaceSubstitutions: (text: unknown, variables: any) => {
+        const sources = (Array.isArray(variables) ? variables : [variables]).map((v) => v?.toObject?.() ?? v);
+        const merged = Object.assign({}, ...sources.reverse());
+        return resolveString(String(text), lodash.mapValues(merged, String));
+      },
+    },
+  } as Record<string, unknown>,
+  {
+    get: (target, name) => {
+      if (typeof name === 'symbol' || name in target) return target[name as string];
+      throw new Error(`postman-collection's ${name} is not available in ApiTab.`);
+    },
+  },
+);
+
+// Postman adds this for the older `responseBody.has('text')` style of test.
+Object.defineProperty(String.prototype, 'has', {
+  configurable: true,
+  writable: true,
+  value(this: string, text: string) {
+    return this.includes(text);
+  },
+});
+
 const LIBRARIES: Record<string, unknown> = {
   lodash,
   'crypto-js': CryptoJS,
@@ -75,6 +111,11 @@ const LIBRARIES: Record<string, unknown> = {
   'ajv-formats': addFormats,
   tv4,
   xml2js,
+  cheerio,
+  buffer: { Buffer },
+  querystring,
+  url: nodeUrl,
+  'postman-collection': postmanCollection,
   'csv-parse': parseCsv,
   'csv-parse/sync': { parse: parseCsv },
   'csv-parse/lib/sync': parseCsv,
@@ -207,4 +248,4 @@ chai.use((c: any, utils: any) => {
 });
 
 export const { expect, assert } = chai as any;
-export { chai, lodash, CryptoJS, tv4, moment };
+export { chai, lodash, CryptoJS, tv4, moment, Buffer, cheerio };

@@ -75,6 +75,8 @@ interface PostmanItem {
     body?: PostmanBody;
     auth?: PostmanAuth;
   };
+  /** On a folder: applies to every request inside that has no auth of its own. */
+  auth?: PostmanAuth;
   event?: PostmanScriptEvent[];
   item?: PostmanItem[];
 }
@@ -82,6 +84,7 @@ interface PostmanItem {
 interface PostmanCollectionFile {
   info?: { name?: string; schema?: string };
   item?: PostmanItem[];
+  auth?: PostmanAuth;
   event?: PostmanScriptEvent[];
   variable?: { key?: string; value?: unknown; disabled?: boolean }[];
 }
@@ -253,7 +256,7 @@ function isFolderItem(item: PostmanItem): boolean {
   return Array.isArray(item.item) && !item.request;
 }
 
-function convertRequestItem(item: PostmanItem): ApiRequest {
+function convertRequestItem(item: PostmanItem, inheritedAuth: PostmanAuth | undefined): ApiRequest {
   const req = item.request;
   const method = (req?.method ?? 'GET').toUpperCase();
   const validMethod = (HTTP_METHODS as string[]).includes(method) ? (method as HttpMethod) : 'GET';
@@ -266,13 +269,14 @@ function convertRequestItem(item: PostmanItem): ApiRequest {
     params: [...paramsFromUrl(url), emptyKeyValue()],
     pathVariables: convertPathVariables(req?.url, url),
     headers: [...convertHeaders(req?.header), emptyKeyValue()],
-    auth: convertAuth(req?.auth),
+    auth: convertAuth(req?.auth ?? inheritedAuth),
     body: convertBody(req?.body),
     scripts: convertScripts(item.event),
   });
 }
 
-function convertItems(items: PostmanItem[] | undefined): {
+/** ApiTab has no collection/folder auth, so an inherited setting is copied onto each request. */
+function convertItems(items: PostmanItem[] | undefined, inheritedAuth?: PostmanAuth): {
   folders: CollectionFolder[];
   requests: ApiRequest[];
 } {
@@ -280,7 +284,7 @@ function convertItems(items: PostmanItem[] | undefined): {
   const requests: ApiRequest[] = [];
   for (const item of items ?? []) {
     if (isFolderItem(item)) {
-      const sub = convertItems(item.item);
+      const sub = convertItems(item.item, item.auth ?? inheritedAuth);
       folders.push({
         id: uuid(),
         name: item.name || 'Folder',
@@ -289,7 +293,7 @@ function convertItems(items: PostmanItem[] | undefined): {
         scripts: convertScripts(item.event),
       });
     } else if (item.request) {
-      requests.push(convertRequestItem(item));
+      requests.push(convertRequestItem(item, inheritedAuth));
     }
   }
   return { folders, requests };
@@ -328,7 +332,7 @@ function parsePostmanEnvironment(obj: PostmanEnvironmentFile): Environment {
 
 /** Parses a Postman Collection export into ApiTab's CollectionExport envelope. */
 function parsePostmanCollection(obj: PostmanCollectionFile): CollectionExport {
-  const { folders, requests } = convertItems(obj.item);
+  const { folders, requests } = convertItems(obj.item, obj.auth);
   const now = Date.now();
   const variables = (obj.variable ?? [])
     .filter((v) => typeof v.key === 'string' && v.key.trim() !== '')

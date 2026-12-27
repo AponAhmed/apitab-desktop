@@ -25,6 +25,7 @@ import { IconButton } from '@/components/ui/IconButton';
 import { PromptDialog } from '@/components/PromptDialog';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { downloadJson, readFileAsText } from '@/services/backup';
+import { parsePostmanFile } from '@/utils/postmanImport';
 import { exportEnvironment, exportToEnvironment, parseEnvironmentExport } from '@/utils/environmentIO';
 import { sanitizeFilename } from '@/utils/collectionIO';
 import { toast } from '@/stores/toastStore';
@@ -200,11 +201,12 @@ export function EnvironmentsPanel() {
   const onImportFile = async (file: File) => {
     const raw = await readFileAsText(file);
     const parsed = parseEnvironmentExport(raw);
-    if (!parsed.ok || !parsed.data) {
+    const postman = parsed.ok ? undefined : parsePostmanFile(raw).environment;
+    if (!postman && (!parsed.ok || !parsed.data)) {
       toast.error(parsed.error ?? 'Invalid file — not an ApiTab environment export');
       return;
     }
-    const env = exportToEnvironment(parsed.data);
+    const env = postman ?? exportToEnvironment(parsed.data!);
     mergeImported([env]);
     setExpanded(env.id);
     toast.success(`Imported "${env.name}" with ${env.variables.length} variables`);

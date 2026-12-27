@@ -14,11 +14,12 @@ import type {
   PreparedRequest,
   RequestOp,
   RequestScripts,
+  ScriptAuth,
   ScriptContext,
   ScriptRun,
   ScriptRunResult,
 } from '@/types';
-import type { VariableMap } from '@/utils/variables';
+import { resolveString, type VariableMap } from '@/utils/variables';
 
 export interface ScriptedRequestInput {
   request: ApiRequest;
@@ -58,6 +59,21 @@ function mergeRuns(a: ScriptRun | undefined, b: ScriptRun): ScriptRun {
     envUpdates: { ...a.envUpdates, ...b.envUpdates },
     error: [a.error, b.error].filter(Boolean).join('\n') || undefined,
   };
+}
+
+/** Mirrors the auth `prepareRequest` really applies, so an incomplete setup reads as `noauth`. */
+function scriptAuth({ auth }: ApiRequest, vars: VariableMap): ScriptAuth {
+  const params = (values: Record<string, string>) =>
+    Object.entries(values).map(([key, value]) => ({ key, value: resolveString(value, vars) }));
+  if (auth.type === 'bearer' && auth.bearer.token) return { type: 'bearer', params: params({ token: auth.bearer.token }) };
+  if (auth.type === 'basic') {
+    return { type: 'basic', params: params({ username: auth.basic.username, password: auth.basic.password }) };
+  }
+  if (auth.type === 'apikey' && auth.apiKey.key) {
+    const { key, value, addTo } = auth.apiKey;
+    return { type: 'apikey', params: params({ key, value, in: addTo }) };
+  }
+  return { type: 'noauth', params: [] };
 }
 
 function scriptLevels(path: Container[], request: ApiRequest): ScriptLevel[] {
@@ -121,6 +137,7 @@ export async function sendWithScripts(input: ScriptedRequestInput): Promise<Scri
         body: prepared.body,
         formData: prepared.formData,
       },
+      auth: scriptAuth(request, vars()),
       response: response && {
         status: response.status,
         statusText: response.statusText,

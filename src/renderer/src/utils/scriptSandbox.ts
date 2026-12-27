@@ -2,9 +2,11 @@ import { applyRequestOps, parseQuery } from './requestOps';
 import { splitUrl } from './query';
 import { resolveString } from './variables';
 import {
+  Buffer,
   RESPONSE_MARK,
   CryptoJS,
   assert as chaiAssert,
+  cheerio,
   expect as chaiExpect,
   lodash,
   moment,
@@ -402,9 +404,18 @@ function makeRequest(context: ScriptContext, ops: RequestOp[]): any {
     toJSON: () => ({ mode: POSTMAN_BODY_MODE[state.bodyType], raw: state.body ?? undefined }),
   };
 
+  const auth = {
+    type: context.auth.type,
+    [context.auth.type]: propertyList(() => context.auth.params, null, false),
+    parameters: () => propertyList(() => context.auth.params, null, false),
+  };
+
   return {
     id: context.info.requestId,
     name: context.info.requestName,
+    get auth() {
+      return auth;
+    },
     get method() {
       return state.method;
     },
@@ -688,7 +699,11 @@ export async function runUserScript(
       },
       location,
     },
-    visualizer: { set: unsupported('visualizer'), clear: () => {} },
+    // Display-only, so a script that uses it should still run its tests.
+    visualizer: {
+      set: () => sandboxConsole.warn('visualizer.set() was ignored: ApiTab has no visualizer.'),
+      clear: () => {},
+    },
     vault: { get: unsupported('vault'), set: unsupported('vault'), unset: unsupported('vault') },
   };
 
@@ -750,6 +765,8 @@ export async function runUserScript(
     CryptoJS,
     moment,
     tv4,
+    cheerio,
+    Buffer,
   };
 
   const scope: Record<string, unknown> = {

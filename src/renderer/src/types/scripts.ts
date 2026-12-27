@@ -77,10 +77,17 @@ export interface ScriptResponse {
   sizeBytes: number;
 }
 
+/** The auth a request is sent with, named and shaped as Postman's `request.auth`. */
+export interface ScriptAuth {
+  type: 'noauth' | 'bearer' | 'basic' | 'apikey';
+  params: PreparedHeader[];
+}
+
 /** Everything handed to a script. */
 export interface ScriptContext {
   info: ScriptInfo;
   request: ScriptRequest;
+  auth: ScriptAuth;
   response?: ScriptResponse;
   environmentName: string;
   environment: Record<string, string>;
